@@ -188,13 +188,14 @@ def callback_handler(call):
         markup = types.InlineKeyboardMarkup(row_width=2)
         btn1 = types.InlineKeyboardButton('Добавить запись', callback_data='add_record')
         btn2 = types.InlineKeyboardButton('Найти запись', callback_data='find_record')
-        btn3 = types.InlineKeyboardButton('Назад', callback_data='back_to_main')
-        markup.add(btn1, btn2, btn3)
+        btn3 = types.InlineKeyboardButton('Управление записями', callback_data='manage_records')
+        btn4 = types.InlineKeyboardButton('Назад', callback_data='back_to_main')
+        markup.add(btn1, btn2, btn3, btn4)
         
         bot.edit_message_text(
             chat_id=chat_id,
             message_id=call.message.message_id,
-            text='База данных пользователей:\n\nФормат добавления:\nФИО ДД.ММ.ГГГГ пароль\n\nФормат поиска:\nнайти: значение\n\nПример добавления:\nИванов Иван Иванович 15.05.1990 mypassword123\n\nПример поиска:\nнайти: Иванов\nнайти: mypassword123\nнайти: 15.05.1990',
+            text='База данных пользователей:\n\nФормат добавления:\nФИО ДД.ММ.ГГГГ пароль\n\nФормат поиска:\nнайти: значение\n\nКоманды управления:\nудалить: ФИО\nизменить: ФИО новые_данные\nочистить: все',
             reply_markup=markup
         )
     
@@ -212,6 +213,60 @@ def callback_handler(call):
             chat_id=chat_id,
             message_id=call.message.message_id,
             text='Введите поисковый запрос в формате:\nнайти: значение\n\nПример:\nнайти: Иванов\nнайти: mypassword123\nнайти: 15.05.1990'
+        )
+    
+    elif call.data == 'manage_records':
+        user_states[chat_id] = None
+        markup = types.InlineKeyboardMarkup(row_width=2)
+        btn1 = types.InlineKeyboardButton('Удалить запись', callback_data='delete_record')
+        btn2 = types.InlineKeyboardButton('Изменить запись', callback_data='update_record')
+        btn3 = types.InlineKeyboardButton('Очистить все', callback_data='clear_all')
+        btn4 = types.InlineKeyboardButton('Назад', callback_data='database')
+        markup.add(btn1, btn2, btn3, btn4)
+        
+        bot.edit_message_text(
+            chat_id=chat_id,
+            message_id=call.message.message_id,
+            text='Управление записями:\n\nФормат удаления:\nудалить: ФИО\n\nФормат изменения:\nизменить: ФИО новые_данные\n\nОчистка всех записей:\nочистить: все',
+            reply_markup=markup
+        )
+    
+    elif call.data == 'delete_record':
+        user_states[chat_id] = 'waiting_for_delete'
+        bot.edit_message_text(
+            chat_id=chat_id,
+            message_id=call.message.message_id,
+            text='Введите команду удаления:\nудалить: ФИО\n\nПример: удалить: Иванов Иван'
+        )
+    
+    elif call.data == 'update_record':
+        user_states[chat_id] = 'waiting_for_update'
+        bot.edit_message_text(
+            chat_id=chat_id,
+            message_id=call.message.message_id,
+            text='Введите команду изменения:\nизменить: ФИО новые_данные\n\nПример: изменить: Иванов Иван Петров Петр 20.08.1985 новыйпароль'
+        )
+    
+    elif call.data == 'clear_all':
+        user_states[chat_id] = 'waiting_for_clear'
+        markup = types.InlineKeyboardMarkup(row_width=2)
+        btn1 = types.InlineKeyboardButton('Да', callback_data='confirm_clear')
+        btn2 = types.InlineKeyboardButton('Нет', callback_data='database')
+        markup.add(btn1, btn2)
+        
+        bot.edit_message_text(
+            chat_id=chat_id,
+            message_id=call.message.message_id,
+            text='Вы действительно хотите удалить ВСЕ ваши записи?',
+            reply_markup=markup
+        )
+    
+    elif call.data == 'confirm_clear':
+        result = clear_all_records(call.message.chat.id)
+        bot.edit_message_text(
+            chat_id=chat_id,
+            message_id=call.message.message_id,
+            text=result
         )
     
     elif call.data == 'back_to_main':
@@ -291,7 +346,7 @@ def add_user_record(user_id, data_str):
         if not full_name or not password:
             return "Ошибка: Не указаны ФИО или пароль"
         
-#Хешируем пароль
+#Хеширование пароля
         password_hash = hash_password(password)
         
         conn = sqlite3.connect('C:/Users/User/Desktop/код/test.db')
@@ -305,7 +360,7 @@ def add_user_record(user_id, data_str):
         conn.commit()
         conn.close()
         
-        return f"Запись добавлена:\nФИО: {full_name}\nДата рождения: {date_match}\nПароль: [защищен]"
+        return f"Запись добавлена:\nФИО: {full_name}\nДата рождения: {date_match}"
     
     except Exception as e:
         return f"Ошибка при добавлении записи: {str(e)}"
@@ -335,35 +390,131 @@ def find_user_record(user_id, search_value):
                 text += f"{i}. ФИО: {record[0]}\n   Дата: {record[1]}\n\n"
             return text
         else:
-
-            conn = sqlite3.connect('C:/Users/User/Desktop/код/test.db')
-            cursor = conn.cursor()
-            
-            cursor.execute('''
-                SELECT full_name, birth_date FROM test 
-                WHERE user_id = ? AND 
-                      (full_name LIKE ? OR birth_date LIKE ?)
-            ''', (user_id, f'%{search_value}%', f'%{search_value}%'))
-            
-            records = cursor.fetchall()
-            conn.close()
-            
-            if records:
-                text = "Найденные записи:\n\n"
-                for i, record in enumerate(records, 1):
-                    text += f"{i}. ФИО: {record[0]}\n   Дата: {record[1]}\n\n"
-                return text
-            else:
-                return "Записей по вашему запросу не найдено."
+            return "Записей по вашему запросу не найдено."
     
     except Exception as e:
         return f"Ошибка при поиске: {str(e)}"
+
+#Удаление записи из БД
+def delete_user_record(user_id, full_name):
+    try:
+        conn = sqlite3.connect('C:/Users/User/Desktop/код/test.db')
+        cursor = conn.cursor()
+        
+        cursor.execute('''
+            DELETE FROM test 
+            WHERE user_id = ? AND full_name LIKE ?
+        ''', (user_id, f'%{full_name}%'))
+        
+        deleted_count = cursor.rowcount
+        conn.commit()
+        conn.close()
+        
+        if deleted_count > 0:
+            return f"Удалено записей: {deleted_count}"
+        else:
+            return "Запись не найдена"
+    
+    except Exception as e:
+        return f"Ошибка при удалении: {str(e)}"
+
+#Обновление записи в БД
+def update_user_record(user_id, data_str):
+    try:
+        if ' ' not in data_str:
+            return "Формат: изменить: ФИО новые_данные"
+        
+#Разделение на старое ФИО и новые данные
+        parts = data_str.split(' ', 1)
+        old_full_name = parts[0]
+        new_data = parts[1]
+        
+        new_parts = new_data.split()
+        if len(new_parts) < 3:
+            return "Недостаточно данных в новых данных. Формат: ФИО ДД.ММ.ГГГГ пароль"
+        
+        date_pattern = r'\d{2}\.\d{2}\.\d{4}'
+        date_match = None
+        date_index = -1
+        
+        for i, part in enumerate(new_parts):
+            if re.match(date_pattern, part):
+                date_match = part
+                date_index = i
+                break
+
+        if not is_valid_date(date_match) or not date_match:
+            return "Неверный формат даты в новых данных. Используйте ДД.ММ.ГГГГ"
+        
+        new_full_name = ' '.join(new_parts[:date_index])
+        new_password = ' '.join(new_parts[date_index + 1:])
+        
+        if not new_full_name or not new_password:
+            return "Не указаны ФИО или пароль в новых данных"
+        
+#Хеширование нового парола
+        new_password_hash = hash_password(new_password)
+        
+        conn = sqlite3.connect('C:/Users/User/Desktop/код/test.db')
+        cursor = conn.cursor()
+        
+#Проверка на существование записи
+        cursor.execute('''
+            SELECT id FROM test 
+            WHERE user_id = ? AND full_name LIKE ?
+        ''', (user_id, f'%{old_full_name}%'))
+        
+        if not cursor.fetchone():
+            conn.close()
+            return "Запись для изменения не найдена"
+        
+#Обновление записи
+        cursor.execute('''
+            UPDATE test 
+            SET full_name = ?, birth_date = ?, password_hash = ?
+            WHERE user_id = ? AND full_name LIKE ?
+        ''', (new_full_name, date_match, new_password_hash, user_id, f'%{old_full_name}%'))
+        
+        updated_count = cursor.rowcount
+        conn.commit()
+        conn.close()
+        
+        if updated_count > 0:
+            return f"Запись обновлена:\nСтарое ФИО: {old_full_name}\nНовое ФИО: {new_full_name}\nНовая дата: {date_match}"
+        else:
+            return "Запись не найдена"
+    
+    except Exception as e:
+        return f"Ошибка при обновлении: {str(e)}"
+
+#Очистка всех записей пользователя
+def clear_all_records(user_id):
+    try:
+        conn = sqlite3.connect('C:/Users/User/Desktop/код/test.db')
+        cursor = conn.cursor()
+        
+        cursor.execute('SELECT COUNT(*) FROM test WHERE user_id = ?', (user_id,))
+        count = cursor.fetchone()[0]
+        
+        if count == 0:
+            conn.close()
+            return "У вас нет записей для удаления"
+        
+#Удаление записей пользователя
+        cursor.execute('DELETE FROM test WHERE user_id = ?', (user_id,))
+        
+        conn.commit()
+        conn.close()
+        
+        return f"Удалены все ваши записи ({count} записей)"
+    
+    except Exception as e:
+        return f"Ошибка при очистке: {str(e)}"
 
 #Текст в файл
 @bot.message_handler(content_types=['text'])
 def handle_all_text(message):
     chat_id = message.chat.id
-
     text = message.text.strip()
 
 #Обработка добавления записи в БД
@@ -374,8 +525,9 @@ def handle_all_text(message):
         markup = types.InlineKeyboardMarkup(row_width=2)
         btn1 = types.InlineKeyboardButton('Добавить еще', callback_data='add_record')
         btn2 = types.InlineKeyboardButton('Найти запись', callback_data='find_record')
-        btn3 = types.InlineKeyboardButton('Назад', callback_data='database')
-        markup.add(btn1, btn2, btn3)
+        btn3 = types.InlineKeyboardButton('Управление', callback_data='manage_records')
+        btn4 = types.InlineKeyboardButton('Назад', callback_data='database')
+        markup.add(btn1, btn2, btn3, btn4)
         
         bot.send_message(chat_id, result, reply_markup=markup)
         return
@@ -396,29 +548,73 @@ def handle_all_text(message):
         markup = types.InlineKeyboardMarkup(row_width=2)
         btn1 = types.InlineKeyboardButton('Добавить запись', callback_data='add_record')
         btn2 = types.InlineKeyboardButton('Найти еще', callback_data='find_record')
-        btn3 = types.InlineKeyboardButton('Назад', callback_data='database')
-        markup.add(btn1, btn2, btn3)
+        btn3 = types.InlineKeyboardButton('Управление', callback_data='manage_records')
+        btn4 = types.InlineKeyboardButton('Назад', callback_data='database')
+        markup.add(btn1, btn2, btn3, btn4)
         
         bot.send_message(chat_id, result, reply_markup=markup)
         return
     
-#Поиск без меню
-    elif text.lower().startswith('найти:'):
-        search_value = text[6:].strip()
-        if search_value:
-            result = find_user_record(chat_id, search_value)
+#Обработка удаления записи
+    elif user_states.get(chat_id) == 'waiting_for_delete':
+        user_states[chat_id] = None
+        
+        if text.lower().startswith('удалить:'):
+            full_name = text[8:].strip()
+            if full_name:
+                result = delete_user_record(chat_id, full_name)
+            else:
+                result = "Введите ФИО после 'удалить:'"
         else:
-            result = "Введите значение для поиска после 'найти:'"
+            result = "Используйте формат: удалить: ФИО"
         
         markup = types.InlineKeyboardMarkup(row_width=2)
         btn1 = types.InlineKeyboardButton('Добавить запись', callback_data='add_record')
-        btn2 = types.InlineKeyboardButton('Найти еще', callback_data='find_record')
-        btn3 = types.InlineKeyboardButton('Назад', callback_data='database')
-        markup.add(btn1, btn2, btn3)
+        btn2 = types.InlineKeyboardButton('Найти запись', callback_data='find_record')
+        btn3 = types.InlineKeyboardButton('Управление', callback_data='manage_records')
+        btn4 = types.InlineKeyboardButton('Назад', callback_data='database')
+        markup.add(btn1, btn2, btn3, btn4)
         
         bot.send_message(chat_id, result, reply_markup=markup)
         return
     
+#Обработка изменения записи
+    elif user_states.get(chat_id) == 'waiting_for_update':
+        user_states[chat_id] = None
+        
+        if text.lower().startswith('изменить:'):
+            update_data = text[9:].strip()
+            if update_data:
+                result = update_user_record(chat_id, update_data)
+            else:
+                result = "Введите данные после 'изменить:'"
+        else:
+            result = "Используйте формат: изменить: ФИО новые_данные"
+        
+        markup = types.InlineKeyboardMarkup(row_width=2)
+        btn1 = types.InlineKeyboardButton('Добавить запись', callback_data='add_record')
+        btn2 = types.InlineKeyboardButton('Найти запись', callback_data='find_record')
+        btn3 = types.InlineKeyboardButton('Управление', callback_data='manage_records')
+        btn4 = types.InlineKeyboardButton('Назад', callback_data='database')
+        markup.add(btn1, btn2, btn3, btn4)
+        
+        bot.send_message(chat_id, result, reply_markup=markup)
+        return
+
+    
+#Прямая очистка всех записей
+    elif text.lower().startswith('очистить:') and 'все' in text.lower():
+        result = clear_all_records(chat_id)
+        
+        markup = types.InlineKeyboardMarkup(row_width=2)
+        btn1 = types.InlineKeyboardButton('Добавить запись', callback_data='add_record')
+        btn2 = types.InlineKeyboardButton('Найти запись', callback_data='find_record')
+        btn3 = types.InlineKeyboardButton('Управление', callback_data='manage_records')
+        btn4 = types.InlineKeyboardButton('Назад', callback_data='database')
+        markup.add(btn1, btn2, btn3, btn4)
+        
+        bot.send_message(chat_id, result, reply_markup=markup)
+        return
     
     if user_states.get(chat_id) == 'waiting_for_text':
         user_states[chat_id] = None
